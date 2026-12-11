@@ -16,7 +16,12 @@ import type {
   SnapshotFrom,
   SnapshotStatus,
 } from "xstate";
-import { PARENT_ID, parentRef } from "./scope";
+import {
+  ACTOR_MARKER,
+  LEGACY_ACTOR_MARKER,
+  PARENT_ID,
+  parentRef,
+} from "./scope";
 import type {
   ReturnedSnapshot,
   StoredState,
@@ -44,6 +49,80 @@ interface RawSnapshot {
 /** A pending timer as XState holds it on a live snapshot. */
 interface LiveTimer extends Omit<StoredTimer, "target"> {
   target: "self" | { id?: string };
+}
+
+/** The ref-marker key `value` carries, if any (current or legacy). */
+function refMarkerKey(value: object): string | undefined {
+  const record = value as Record<string, unknown>;
+  if (typeof record[ACTOR_MARKER] === "string") return ACTOR_MARKER;
+  if (typeof record[LEGACY_ACTOR_MARKER] === "string") {
+    return LEGACY_ACTOR_MARKER;
+  }
+  return undefined;
+}
+
+/**
+ * Whether `value` carries an XState actor-ref marker: `{ "@actor": address }`,
+ * or `{ $actor: address }` as XState 6.0.0-beta.1 wrote it.
+ */
+export function isSerializedRef(value: object): boolean {
+  return refMarkerKey(value) !== undefined;
+}
+
+/**
+ * The address of a serialized actor ref, or `undefined` when `value` is not
+ * exactly a ref marker (one marker key plus an optional `incarnation`).
+ */
+export function serializedRefAddress(value: object): string | undefined {
+  const key = refMarkerKey(value);
+  if (key === undefined) return undefined;
+  const onlyMarkerKeys = Object.keys(value).every(
+    (k) => k === key || k === "incarnation",
+  );
+  return onlyMarkerKeys
+    ? ((value as Record<string, unknown>)[key] as string)
+    : undefined;
+}
+
+/**
+ * Rewrite beta.1 actor-ref markers (`{ $actor }`) persisted by earlier
+ * versions of this package to the current `{ "@actor" }` form, like XState's
+ * own upgrade of beta.1 snapshots. Unlike XState's, it is not gated on a
+ * legacy envelope (`StoredState` carries no format stamp), so it also
+ * normalizes beta.1 refs that arrived in in-flight events after the upgrade.
+ *
+ * Only plain JSON data is walked: class instances and live refs (anything with
+ * a `toJSON`, such as a child stub, which references itself) are returned as
+ * is, so state that was not JSON round-tripped is safe. Unchanged subtrees
+ * keep their identity.
+ */
+export function upgradeLegacyRefs<T>(value: T): T {
+  if (typeof value !== "object" || value === null) return value;
+  if (Array.isArray(value)) {
+    const items = value.map((item: unknown) => upgradeLegacyRefs(item));
+    return (
+      items.some((item, i) => item !== (value as unknown[])[i]) ? items : value
+    ) as T;
+  }
+  const proto: unknown = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return value;
+
+  const record = value as Record<string, unknown>;
+  if (typeof record.toJSON === "function") return value;
+  if (
+    refMarkerKey(record) === LEGACY_ACTOR_MARKER &&
+    serializedRefAddress(record) !== undefined
+  ) {
+    const { [LEGACY_ACTOR_MARKER]: address, ...rest } = record;
+    return { [ACTOR_MARKER]: address, ...rest } as T;
+  }
+
+  let copy: Record<string, unknown> | undefined;
+  for (const [key, item] of Object.entries(record)) {
+    const upgraded = upgradeLegacyRefs(item);
+    if (upgraded !== item) (copy ??= { ...record })[key] = upgraded;
+  }
+  return (copy ?? value) as T;
 }
 
 function asRaw(snapshot: AnyMachineSnapshot): RawSnapshot {
@@ -107,6 +186,13 @@ function persistableTimerEvent(event: AnyEventObject): AnyEventObject {
   return rest as AnyEventObject;
 }
 
+/**
+ * Persist the pending timers. XState beta.12 also tracks a per-timer
+ * `occurrence` (and `_nextTimerOccurrence`), which is deliberately not
+ * persisted: XState only checks it when an `xstate.timer` event carries one,
+ * which ours never do, and stale deliveries are already dropped by the
+ * `scheduled` uuid check.
+ */
 function serializeTimers(
   timers: readonly LiveTimer[] | undefined,
 ): StoredTimer[] {
@@ -140,8 +226,9 @@ export function toStored(snapshot: AnyMachineSnapshot): StoredState {
 /** Rehydrate a persisted state back into a live snapshot for transitioning. */
 export function fromStored<M extends AnyStateMachine>(
   machine: M,
-  stored: StoredState,
+  persisted: StoredState,
 ): SnapshotFrom<M> {
+  const stored = upgradeLegacyRefs(persisted);
   const snapshot = machine.resolveState({
     value: stored.value,
     context: stored.context,

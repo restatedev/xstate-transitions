@@ -34,6 +34,17 @@ import type { Action } from "./types";
 /** xstate's SpecialTargets.Parent id — the `id` of a routed sendTo(parent) target. */
 export const PARENT_ID = "#_parent";
 
+/** The key of XState's serialized actor-ref marker: `{ "@actor": address }`. */
+export const ACTOR_MARKER = "@actor";
+
+/**
+ * The marker key XState 6.0.0-beta.1 wrote, and so the key in state persisted
+ * by this package before it moved to beta.12. Still read; it is written back
+ * only as received (e.g. a ref carried by an in-flight event and assigned to
+ * context), and upgraded the next time that state is loaded.
+ */
+export const LEGACY_ACTOR_MARKER = "$actor";
+
 /** The subset of a live actor system we mutate/read when building a scope. */
 interface MutableActorSystem {
   _sendInspectionEvent?: () => void;
@@ -146,7 +157,7 @@ export type StubStatus = "active" | "stopped" | "done" | "error";
  * `sendTo`/`forwardTo` targeting the child resolves to a routable action instead
  * of a communication error. XState also reads its active status and `ref`
  * identity during child ownership checks. `toJSON` emits XState's actor-ref
- * marker (`{ $actor: address }`) when Restate persists the planned snapshot.
+ * marker (`{ "@actor": address }`) when Restate persists the planned snapshot.
  * The stub itself is never run.
  *
  * `parent` is the transition scope's `self`. XState accepts stopping an actor
@@ -170,7 +181,7 @@ export function stubChildRef(
     on: () => ({ unsubscribe: () => {} }),
     _parent: parent,
     _processingStatus: status === "active" ? 1 : 2,
-    toJSON: () => ({ $actor: address }),
+    toJSON: () => ({ [ACTOR_MARKER]: address }),
     ref: undefined as unknown,
   };
   ref.ref = ref;

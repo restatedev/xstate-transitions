@@ -28,7 +28,13 @@ import {
   stubChildRef,
   type StubStatus,
 } from "./scope";
-import { fromStored, toReturnedSnapshot, toStored } from "./snapshot";
+import {
+  fromStored,
+  isSerializedRef,
+  serializedRefAddress,
+  toReturnedSnapshot,
+  toStored,
+} from "./snapshot";
 import type {
   Action,
   Effect,
@@ -225,18 +231,14 @@ function terminatedChild(
 }
 
 /**
- * The address in XState's serialized actor ref (`{ $actor, incarnation? }`),
- * or in a live ref, or `undefined` for anything else. Refs are matched by full
- * address: a ref from another instance can end in the same id as one of ours.
+ * The address in XState's serialized actor ref (`{ "@actor", incarnation? }`,
+ * or beta.1's legacy `{ $actor, incarnation? }`), or in a live ref, or
+ * `undefined` for anything else. Refs are matched by full address: a ref from
+ * another instance can end in the same id as one of ours.
  */
 function actorRefAddress(value: object): string | undefined {
+  if (isSerializedRef(value)) return serializedRefAddress(value);
   const candidate = value as Record<string, unknown>;
-  if (typeof candidate.$actor === "string") {
-    const onlyMarkerKeys = Object.keys(candidate).every(
-      (key) => key === "$actor" || key === "incarnation",
-    );
-    return onlyMarkerKeys ? candidate.$actor : undefined;
-  }
   if (
     typeof candidate.address === "string" &&
     candidate.ref === value &&
@@ -518,7 +520,7 @@ function targetOf(
   // A serialized ref XState could not resolve (e.g. one received from another
   // instance) routes only if it addresses this instance or one of its own
   // active children exactly.
-  if (typeof (target as { $actor?: unknown }).$actor === "string") {
+  if (isSerializedRef(target)) {
     const address = actorRefAddress(target);
     if (address === undefined) return undefined;
     if (address === selfAddress) return { type: "self" };
