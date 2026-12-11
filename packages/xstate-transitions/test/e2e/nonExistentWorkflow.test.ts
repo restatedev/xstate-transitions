@@ -10,7 +10,7 @@
  */
 
 /*
- * Calling snapshot()/send() on a machine instance that was never created rejects with
+ * Calling snapshot()/describe()/send() on a machine instance that was never created rejects with
  * a 404 TerminalError, and succeeds after create(). Drives the raw object client
  * (not the auto-creating runner) so it can call before create(). Runs under both
  * replay modes.
@@ -86,6 +86,16 @@ describe.each(REPLAY_MODES)(
       { timeout: 30_000 },
       async () => {
         await expect(() => client.send({ type: "START" })).rejects.toThrow(
+          "No state machine exists for this object key. Call 'create' first.",
+        );
+      },
+    );
+
+    it(
+      "returns 404 when describe is called before create",
+      { timeout: 30_000 },
+      async () => {
+        await expect(() => client.describe()).rejects.toThrow(
           "No state machine exists for this object key. Call 'create' first.",
         );
       },

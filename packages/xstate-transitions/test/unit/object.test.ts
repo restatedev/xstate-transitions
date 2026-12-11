@@ -42,7 +42,7 @@ describe("createMachineObject configuration", () => {
 
     expect(definition).toMatchObject({ description: expect.any(String) });
 
-    for (const name of ["create", "send", "snapshot", "waitFor"]) {
+    for (const name of ["create", "send", "snapshot", "describe", "waitFor"]) {
       expect(getHandlerOptions(handlers[name])).toMatchObject({
         description: expect.any(String),
       });

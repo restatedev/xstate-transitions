@@ -68,6 +68,9 @@ describeE2E("Cleanup", (createActor) => {
     await expect(() => machine.send({ type: "START" })).rejects.toThrow(
       "The state machine was disposed after reaching its final state.",
     );
+    await expect(() => machine.describe()).rejects.toThrow(
+      "The state machine was disposed after reaching its final state.",
+    );
   });
 
   it(

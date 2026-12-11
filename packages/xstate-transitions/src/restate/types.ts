@@ -20,6 +20,7 @@ import type {
   AnyStateMachine,
   EventFrom,
   InputFrom,
+  MachineJSON,
 } from "xstate";
 import type { NormalizedError } from "../xstate/actors";
 import type { Condition, ReturnedSnapshot, SpawnParams } from "../xstate/types";
@@ -139,12 +140,31 @@ export interface WaitForRequest<_M extends AnyStateMachine = AnyStateMachine> {
   readonly timeout?: number;
 }
 
+/**
+ * Result of the `describe` handler: the instance's machine definition together
+ * with its current snapshot, to render the machine and highlight the active
+ * state(s).
+ */
+export interface MachineDescription {
+  /**
+   * The JSON definition of the machine this instance runs (the child machine
+   * for a child instance), as produced by XState's `machineToJSON`. Inline
+   * functions appear as `{ "@code": string, "@lang": "ts" }` source objects;
+   * actor logic and runtime schemas are omitted, and so is an invoke whose
+   * `src` is inline promise logic. The shape follows the pinned XState version.
+   */
+  readonly definition: MachineJSON;
+  /** The instance's current snapshot, as returned by `snapshot`. */
+  readonly snapshot: ReturnedSnapshot;
+}
+
 export interface MachineVirtualObject<
   M extends AnyStateMachine = AnyStateMachine,
 > {
   create: (context: ObjectContext, input: InputFrom<M>) => Promise<void>;
   send: (context: ObjectContext, event: EventFrom<M>) => Promise<void>;
   snapshot: (context: ObjectContext) => Promise<ReturnedSnapshot>;
+  describe: (context: ObjectContext) => Promise<MachineDescription>;
   waitFor: (
     context: ObjectSharedContext,
     request: WaitForRequest<M>,

@@ -10,11 +10,13 @@
  */
 
 import * as restate from "@restatedev/restate-sdk";
-import type {
-  AnyEventObject,
-  AnyStateMachine,
-  EventFrom,
-  InputFrom,
+import {
+  machineToJSON,
+  type AnyEventObject,
+  type AnyStateMachine,
+  type EventFrom,
+  type InputFrom,
+  type MachineJSON,
 } from "xstate";
 import {
   createDoneActorEvent,
@@ -77,6 +79,7 @@ import type {
   HandlerContext,
   InitRequest,
   MachineDefinition,
+  MachineDescription,
   MachineInternalVirtualObject,
   MachineObjectOptions,
   MachineVirtualObject,
@@ -112,6 +115,7 @@ const INTERNAL_LAZY_HANDLER_OPTIONS = {
  * - `create(input)` starts a new instance from its initial transition.
  * - `send(event)` applies an event and returns after the macrostep is persisted.
  * - `snapshot()` reads the current serializable snapshot.
+ * - `describe()` reads the machine's JSON definition with the current snapshot.
  * - `waitFor(request)` provides awakeable-backed long polling.
  *
  * Internal ingress-private handlers carry child initialization, actor results,
@@ -204,6 +208,23 @@ export function createMachineObject<
             "Returns the current serializable snapshot of a machine instance.",
         },
         (context: restate.ObjectContext) => handlers.snapshot(context),
+      ),
+
+      /**
+       * Reads the machine definition together with the current snapshot.
+       *
+       * The definition is XState's JSON form (`machineToJSON`) of the machine
+       * this instance runs, so a child instance describes its child machine.
+       * With the snapshot's `value`, a visualizer can draw the state tree and
+       * highlight the active state(s). Missing or disposed instances fail
+       * explicitly, as with `snapshot`.
+       */
+      describe: restate.createObjectHandler(
+        {
+          description:
+            "Returns the machine definition (XState JSON) and the current snapshot of a machine instance.",
+        },
+        (context: restate.ObjectContext) => handlers.describe(context),
       ),
 
       /**
@@ -397,6 +418,8 @@ export class MachineRuntime<M extends AnyStateMachine = AnyStateMachine> {
   readonly self: MachineDefinition;
   readonly finalStateTTL: number | undefined;
   private readonly registry: ReadonlyMap<string, AnyStateMachine>;
+  /** JSON definitions of the root and child machines, built on first use. */
+  private readonly definitions = new Map<AnyStateMachine, MachineJSON>();
 
   constructor(name: string, rootMachine: M, finalStateTTL: number | undefined) {
     this.rootMachine = rootMachine;
@@ -416,6 +439,28 @@ export class MachineRuntime<M extends AnyStateMachine = AnyStateMachine> {
       `No machine with id "${machineId}" is registered for this object.`,
       { errorCode: 500 },
     );
+  }
+
+  /**
+   * The JSON definition of a root or child machine. It is built lazily, so a
+   * machine that cannot be serialized only fails `describe`, never the object
+   * definition. Such a failure is deterministic, so it is terminal.
+   */
+  definitionOf(machine: AnyStateMachine): MachineJSON {
+    const cached = this.definitions.get(machine);
+    if (cached !== undefined) return cached;
+
+    let definition: MachineJSON;
+    try {
+      definition = machineToJSON(machine);
+    } catch (error) {
+      throw new restate.TerminalError(
+        `Machine "${machine.id}" cannot be serialized to JSON: ${describeError(error)}`,
+        { errorCode: 500 },
+      );
+    }
+    this.definitions.set(machine, definition);
+    return definition;
   }
 }
 
@@ -438,10 +483,26 @@ class MachineHandlers<M extends AnyStateMachine> {
   }
 
   async snapshot(context: restate.ObjectContext): Promise<ReturnedSnapshot> {
+    return (await this.readInstance(context)).snapshot;
+  }
+
+  async describe(context: restate.ObjectContext): Promise<MachineDescription> {
+    const { machine, snapshot } = await this.readInstance(context);
+    return { definition: this.runtime.definitionOf(machine), snapshot };
+  }
+
+  /** The machine and returned snapshot of an existing, non-disposed instance. */
+  private async readInstance(context: restate.ObjectContext): Promise<{
+    machine: AnyStateMachine;
+    snapshot: ReturnedSnapshot;
+  }> {
     await validateNotDisposed(context);
     const stored = await getRequiredState(context);
     const machine = this.runtime.resolveMachine(await getMachineId(context));
-    return toReturnedSnapshot(restoreSnapshot(machine, stored));
+    return {
+      machine,
+      snapshot: toReturnedSnapshot(restoreSnapshot(machine, stored)),
+    };
   }
 
   async subscribe(

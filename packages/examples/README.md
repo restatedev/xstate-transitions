@@ -15,7 +15,8 @@ docker run --net host --add-host=host.docker.internal:host-gateway restatedev/re
 
 Register `http://localhost:9080` in the Restate UI (<http://localhost:9070>).
 Ingress is at `http://localhost:8080`; each object is reachable at
-`/{service}/{key}/{handler}` — `create`, `send`, `snapshot`, `waitFor`.
+`/{service}/{key}/{handler}` — `create`, `send`, `snapshot`, `describe`,
+`waitFor`.
 
 ## The examples
 
