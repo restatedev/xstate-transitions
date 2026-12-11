@@ -40,8 +40,10 @@ root:
 - `docker run --net host --add-host=host.docker.internal:host-gateway restatedev/restate:latest`
 - Use the webui [http://localhost:9070](http://localhost:9070)
 - Add a deployment at http://localhost:9080 (checkout the [quickstart](https://docs.restate.dev/get_started/quickstart?sdk=ts) for a detailed walkthrough)
-- `curl http://localhost:8080/default/bob/create --json '{}'`
-- `curl http://localhost:8080/default/bob/send --json '{"type":"PaymentReceivedEvent","accountId":"1234","payment":{"amount":100},"customer":{"name":"bob"},"funds":{"available":true}}'`
+- `curl http://localhost:8080/payment/bob/create --json '{}'`
+- `curl http://localhost:8080/payment/bob/send --json '{"type":"PaymentReceivedEvent","accountId":"1234","payment":{"amount":100},"customer":{"name":"bob"},"funds":{"available":true}}'`
+- `curl http://localhost:8080/payment/bob/describe --json '{}'` returns the machine definition with the current snapshot
+- `pnpm --filter examples visualize payment bob` draws it as a Mermaid state diagram
 
 ### Features
 
@@ -77,6 +79,11 @@ supports:
   `schemas.input` / `schemas.events` validate and coerce `create` and `send`,
   and surface as JSON Schemas in Restate discovery.
 - **`finalStateTTL`** disposal of completed instances.
+- **`describe`** returns the machine's JSON definition (XState's
+  `machineToJSON`) together with the current snapshot, for visualizers. Inline
+  functions appear as source text, so it exposes that source to anyone who can
+  call the object; see the [MANUAL](MANUAL.md#describing-a-machine-for-visualization)
+  and the [visualize example](../examples/README.md#visualize-a-running-machine).
 - **Cross-machine messaging**: `invoke` / `spawn` of a child machine runs it as
   its own virtual object (keyed `${parent}::${childId}`), with `enq.sendTo` to a
   child or to the parent routed as Restate sends between objects, and invoke
