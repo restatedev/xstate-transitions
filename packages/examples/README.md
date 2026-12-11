@@ -33,6 +33,8 @@ pure-transition v6 style; the rest lean into `setup({ schemas })` typing.
 | `example.ts`  | `payment`  | Payment confirmation: invoke → `always` branch → success/insufficient.       |
 
 `src/index.ts` serves them all with `restate.serve({ services: [...] })`.
+`src/visualize.ts` is not a service but a client of the `describe` handler; see
+[Visualize a running machine](#visualize-a-running-machine).
 
 ## Try it
 
@@ -46,10 +48,85 @@ curl http://localhost:8080/orders/order-1/create --json '{"sku":"ABC-42","quanti
 curl http://localhost:8080/orders/order-1/send   --json '{"type":"SUBMIT"}'
 curl http://localhost:8080/orders/order-1/waitFor --json '{"condition":"/milestones/confirmed","timeout":30000}'
 
+# Any instance: the machine's JSON definition together with its current snapshot.
+curl http://localhost:8080/orders/order-1/describe --json '{}'
+
 # Auction: bid, then read the winner after the bidding window closes.
 curl http://localhost:8080/auction/car-1/create --json '{}'
 curl http://localhost:8080/auction/car-1/send   --json '{"type":"CarBidEvent","bid":{"carId":"car-1","amount":4000,"bidder":{"id":"a","firstName":"Jane","lastName":"Doe"}}}'
 ```
+
+## Visualize a running machine
+
+The `describe` handler returns the machine's definition (XState's
+`machineToJSON` format) together with the instance's current snapshot.
+[`src/visualize.ts`](src/visualize.ts) fetches it through ingress and prints a
+[Mermaid](https://mermaid.js.org) state diagram with the active state
+highlighted:
+
+```sh
+curl http://localhost:8080/orders/order-2/create --json '{"sku":"ABC-42","quantity":2}'
+pnpm --filter examples visualize orders order-2   # RESTATE_INGRESS overrides http://localhost:8080
+```
+
+```text
+stateDiagram-v2
+  [*] --> s1
+  state "draft" as s1
+  state "reserving" as s2
+  state "confirmed" as s3
+  s3 --> [*]
+  state "cancelled" as s4
+  s4 --> [*]
+  state "failed" as s5
+  s5 --> [*]
+  s1 --> s2: SUBMIT
+  s1 --> s4: CANCEL
+  s2 --> s3: reserveInventory done
+  s2 --> s5: reserveInventory error
+  classDef active fill:#f4a261,stroke:#9c4f12,stroke-width:2px
+  class s1 active
+```
+
+Paste the output into <https://mermaid.live> or a `mermaid` code block on GitHub.
+Rendered, it looks like this:
+
+```mermaid
+stateDiagram-v2
+  [*] --> s1
+  state "draft" as s1
+  state "reserving" as s2
+  state "confirmed" as s3
+  s3 --> [*]
+  state "cancelled" as s4
+  s4 --> [*]
+  state "failed" as s5
+  s5 --> [*]
+  s1 --> s2: SUBMIT
+  s1 --> s4: CANCEL
+  s2 --> s3: reserveInventory done
+  s2 --> s5: reserveInventory error
+  classDef active fill:#f4a261,stroke:#9c4f12,stroke-width:2px
+  class s1 active
+```
+
+`toMermaid(description)` is exported if you want to render elsewhere. Two things
+to know when you build on `describe`:
+
+- **Not every edge is in the definition.** A function transition
+  (`on: { EV: ({ event }) => ({ target: "x" }) }`) is only source text; the
+  script guesses its targets from `target: "..."` literals and labels those
+  edges with `?` (try `payment` or `library`). An invoke of inline promise logic
+  is left out with its `onDone`/`onError`; name the actor in `setup({ actors })`
+  to keep it.
+- **It exposes source.** Inline functions are returned as `@code` source text
+  to anyone who can call the object through ingress.
+
+A UI that redraws as the machine moves can call `describe` once and then poll
+the cheaper `snapshot` handler. See "Describing a machine for visualization" in
+the [MANUAL](../xstate-transitions/MANUAL.md).
+
+## Schemas
 
 Every example declares its `input`/`events` with [Zod](https://zod.dev) schemas,
 so `create`/`send` are validated and their JSON Schemas appear in Restate

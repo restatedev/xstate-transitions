@@ -25,7 +25,6 @@ import { setup, types } from "xstate";
 import { z } from "zod";
 
 const IncrementEvent = z.object({
-  type: z.literal("INCREMENT"),
   by: z.number().int().positive().default(1),
 });
 
@@ -55,7 +54,19 @@ const counter = createMachineObject("counter", counterMachine);
 restate.serve({ services: [counter] });
 ```
 
-Run `pnpm tsx index.ts`, then register `http://localhost:9080` with Restate. See the
+Run `pnpm tsx index.ts`, then register `http://localhost:9080` with Restate, and call
+it through ingress:
+
+```sh
+curl http://localhost:8080/counter/c1/create --json '{"initialCount":1}'
+curl http://localhost:8080/counter/c1/send --json '{"type":"INCREMENT","by":2}'
+curl http://localhost:8080/counter/c1/snapshot --json '{}'  # {"value":"active","context":{"count":3},...}
+curl http://localhost:8080/counter/c1/describe --json '{}'  # the machine definition plus that snapshot
+```
+
+`describe` is there for visualizers: the
+[visualize example](packages/examples/README.md#visualize-a-running-machine) turns
+it into a Mermaid diagram of the machine with its current state highlighted. See the
 [library README](packages/xstate-transitions/README.md) and
 [examples](packages/examples) for schemas, durable actors, and complete setup.
 
