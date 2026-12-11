@@ -1,0 +1,85 @@
+{
+  "xstate": "6.0.0-beta.1",
+  "rootTimer": {
+    "value": {
+      "outer": "b"
+    },
+    "context": {
+      "kidRef": {
+        "$actor": "root/kid"
+      },
+      "selfRef": {
+        "$actor": "root"
+      },
+      "count": 0
+    },
+    "status": "active",
+    "historyValue": {},
+    "timers": [
+      {
+        "delay": 5000,
+        "type": "@xstate.raise",
+        "event": {
+          "type": "xstate.after",
+          "delay": 5000,
+          "stateId": "root.outer.b"
+        },
+        "target": {
+          "type": "self"
+        }
+      }
+    ],
+    "nextTimerId": 0,
+    "stateInputs": {},
+    "nextActorIds": {}
+  },
+  "rootTimerEffects": [
+    {
+      "kind": "scheduleSend",
+      "sendId": "[\"event\",{\"type\":\"xstate.after\",\"delay\":5000,\"stateId\":\"root.outer.b\"}]",
+      "event": {
+        "type": "xstate.timer",
+        "event": {
+          "type": "xstate.after",
+          "delay": 5000,
+          "stateId": "root.outer.b"
+        }
+      },
+      "delay": 5000
+    }
+  ],
+  "rootAway": {
+    "value": "away",
+    "context": {
+      "kidRef": {
+        "$actor": "root/kid"
+      },
+      "selfRef": {
+        "$actor": "root"
+      },
+      "count": 0
+    },
+    "status": "active",
+    "historyValue": {
+      "root.outer.hist": ["root.outer.b"]
+    },
+    "timers": [],
+    "nextTimerId": 0,
+    "stateInputs": {},
+    "nextActorIds": {}
+  },
+  "child": {
+    "value": "active",
+    "context": {
+      "gk": {
+        "$actor": "#_parent/kid/gk"
+      }
+    },
+    "status": "active",
+    "historyValue": {},
+    "timers": [],
+    "nextTimerId": 0,
+    "stateInputs": {},
+    "nextActorIds": {}
+  }
+}

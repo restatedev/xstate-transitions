@@ -179,7 +179,7 @@ describe("adversarial probes (v6 pure-transition shapes)", () => {
     const send = builtIn(actions, "@xstate.sendTo");
     // XState passes the serialized ref through as an address marker; its last
     // address segment names the child, which the interpreter routes by.
-    expect(send.target).toEqual({ $actor: "ref-parent/child" });
+    expect(send.target).toEqual({ "@actor": "ref-parent/child" });
   });
 
   it("keeps sendTo(parent) and forwardTo resolvable with fabricated refs", () => {

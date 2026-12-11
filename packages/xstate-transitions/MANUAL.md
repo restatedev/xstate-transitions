@@ -6,7 +6,7 @@ implementation, durability model, and testing strategy.
 
 > [!IMPORTANT]
 > The integration depends on XState internals and targets XState v6
-> `6.0.0-beta.1`. Treat an XState upgrade as an integration change that
+> `6.0.0-beta.12`. Treat an XState upgrade as an integration change that
 > requires the full normal and forced-replay test suites.
 
 ## Contents
@@ -1064,11 +1064,13 @@ actor IDs. This prevents active actors from being restarted and lets `sendTo`
 and `forwardTo` resolve child targets without trying to revive an in-memory
 actor.
 
-References persisted in context come back as XState's `{ $actor: address }`
-markers. A marker is replaced with a child's stub only when its address is
-exactly that child's address under this instance (`<machine id>/<child id>`
-for a root, `#_parent/<machine id>/<child id>` for a child instance), and
-routes to `self` when it is the instance's own address. Matching on the full
+References persisted in context come back as XState's `{ "@actor": address }`
+markers. (State persisted on XState `6.0.0-beta.1` used `{ $actor: address }`;
+those markers are upgraded to the current form when the state is loaded.) A
+marker is replaced with a child's stub only when its address is exactly that
+child's address under this instance (`<machine id>/<child id>` for a root,
+`#_parent/<machine id>/<child id>` for a child instance), and routes to `self`
+when it is the instance's own address. Matching on the full
 address, not the trailing id, keeps a reference from another instance from
 being mistaken for, and sent to or stopped as, a same-named local child.
 
@@ -1351,7 +1353,7 @@ fresh execution, test probes, migrations, and version upgrades.
 The parent-aware inert XState scope and action decoding currently depend on
 XState internal shapes. In particular, the integration recognizes XState's
 internal action type strings and fabricates inert actor references for routing.
-That is why XState is pinned to `6.0.0-beta.1` and each new prerelease is
+That is why XState is pinned to `6.0.0-beta.12` and each new prerelease is
 validated before the lockfile advances.
 
 For an XState upgrade:

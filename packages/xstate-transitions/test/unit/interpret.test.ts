@@ -860,7 +860,7 @@ describe("resumeStep() — events and routing", () => {
 
   it("stops a child from a serialized context ref", () => {
     // Restate journals the step as JSON, turning the live actor into XState's
-    // `{ "$actor": "<address>" }` marker. It must be
+    // `{ "@actor": "<address>" }` marker. It must be
     // canonicalized to the injected child stub before XState applies its
     // ownership check.
     const child = createMachine({
@@ -899,14 +899,14 @@ describe("resumeStep() — events and routing", () => {
     ]);
     // The stub re-persists under the same address XState gave the live child.
     expect(JSON.parse(JSON.stringify(stopped.nextState)).context.ref).toEqual({
-      $actor: "parent/kid",
+      "@actor": "parent/kid",
     });
   });
 });
 
 describe("resumeStep() — actor refs held in context", () => {
   // Restate persists context as JSON, so actor refs come back as XState's
-  // `{ $actor: <address> }` markers. Only a marker addressing one of this
+  // `{ "@actor": <address> }` markers. Only a marker addressing one of this
   // instance's own children may resolve to that child; any other ref (one
   // received from another instance, such as a child's own child) must never be
   // mistaken for a local child that happens to share its id.
@@ -926,6 +926,11 @@ describe("resumeStep() — actor refs held in context", () => {
               context: { ref: (event as { ref?: unknown }).ref },
             }),
             KEEP_SELF: ({ self }) => ({ context: { ref: self } }),
+            FORWARD: ({ event }, enq) => {
+              enq.sendTo((event as { ref?: unknown }).ref as never, {
+                type: "PING",
+              });
+            },
             POKE: ({ context }, enq) => {
               enq.sendTo(context.ref as never, { type: "PING" });
             },
@@ -981,9 +986,25 @@ describe("resumeStep() — actor refs held in context", () => {
       ]);
     });
 
+    it(`routes a beta.1 ref carried by an event (${scope})`, () => {
+      // An event enqueued before the upgrade can carry a `$actor` ref; it is
+      // used in the same step, before any load could upgrade it.
+      const address = isChild ? "#_parent/owner/kid" : "owner/kid";
+      const result = run(holder("owner"), isChild, [
+        { type: "FORWARD", ref: { $actor: address } },
+      ]);
+      expect(result.effects).toEqual([
+        {
+          kind: "send",
+          target: { type: "child", childId: "kid" },
+          event: { type: "PING" },
+        },
+      ]);
+    });
+
     it(`does not route a foreign ref to a same-named child (${scope})`, () => {
       // A grandchild's ref, as a child instance would send it up.
-      const foreign = { $actor: "#_parent/other/kid" };
+      const foreign = { "@actor": "#_parent/other/kid" };
       const result = run(holder("owner"), isChild, [
         { type: "ADOPT", ref: foreign },
         { type: "POKE" },
@@ -1008,7 +1029,7 @@ describe("resumeStep() — actor refs held in context", () => {
       expect(again.effects).toEqual([]);
       // The stale ref keeps its address, and sends to it go nowhere.
       expect(
-        JSON.parse(JSON.stringify(again.nextState)).context.ref.$actor,
+        JSON.parse(JSON.stringify(again.nextState)).context.ref["@actor"],
       ).toMatch(/\/kid$/);
       const poke = resumeStep(machine, {
         stored: JSON.parse(JSON.stringify(again.nextState)) as StoredState,
@@ -1021,7 +1042,7 @@ describe("resumeStep() — actor refs held in context", () => {
     });
 
     it(`does not stop a same-named child through a foreign ref (${scope})`, () => {
-      const foreign = { $actor: "elsewhere/kid" };
+      const foreign = { "@actor": "elsewhere/kid" };
       let stopped: Effect[] = [];
       try {
         stopped = run(holder("owner"), isChild, [
@@ -1034,6 +1055,102 @@ describe("resumeStep() — actor refs held in context", () => {
       expect(byKind(stopped, "stopChild")).toEqual([]);
     });
   }
+});
+
+describe("resumeStep() — refs persisted by XState 6.0.0-beta.1", () => {
+  // Earlier releases of this package ran on XState 6.0.0-beta.1, which wrote
+  // actor refs as `{ $actor: <address> }`. State persisted then must keep
+  // routing after the upgrade, and is re-persisted with the current marker.
+  const kid = createMachine({ id: "kid-logic" });
+  const machine = setup({ actors: { kid } }).createMachine({
+    id: "owner",
+    context: { refs: [] as unknown[] },
+    initial: "running",
+    states: {
+      running: {
+        entry: (_, enq) => ({
+          context: { refs: [enq.spawn("kid", { id: "kid" })] },
+        }),
+        on: {
+          POKE: ({ context }, enq) => {
+            enq.sendTo(context.refs[0] as never, { type: "PING" });
+          },
+          STOP: ({ context }, enq) => {
+            enq.stop(context.refs[0] as never);
+          },
+        },
+      },
+    },
+  });
+
+  /** The persisted state as beta.1 wrote it: `$actor` markers. */
+  const legacyStored = (): StoredState => {
+    const json = JSON.stringify(
+      initialStep(machine, { isChild: false }).nextState,
+    ).replaceAll('"@actor":', '"$actor":');
+    expect(json).toContain('"$actor":"owner/kid"');
+    return JSON.parse(json) as StoredState;
+  };
+
+  const resume = (stored: StoredState, type: string) =>
+    resumeStep(machine, {
+      stored,
+      event: { type },
+      isChild: false,
+      knownChildIds: ["kid"],
+      knownPromiseIds: [],
+    });
+
+  it("routes a legacy ref to its own child", () => {
+    expect(resume(legacyStored(), "POKE").effects).toEqual([
+      {
+        kind: "send",
+        target: { type: "child", childId: "kid" },
+        event: { type: "PING" },
+      },
+    ]);
+  });
+
+  it("stops a child through a legacy ref", () => {
+    expect(byKind(resume(legacyStored(), "STOP").effects, "stopChild")).toEqual(
+      [{ kind: "stopChild", childId: "kid" }],
+    );
+  });
+
+  it("re-persists legacy refs with the current marker", () => {
+    const next = JSON.parse(
+      JSON.stringify(resume(legacyStored(), "POKE").nextState),
+    ) as { context: { refs: unknown[] } };
+    expect(next.context.refs).toEqual([{ "@actor": "owner/kid" }]);
+  });
+});
+
+describe("resumeStep() — state that was not JSON round-tripped", () => {
+  it("resumes state holding a live child stub", () => {
+    // The stub references itself (`ref.ref === ref`); loading must not walk it.
+    const kid = createMachine({ id: "kid-logic" });
+    const machine = setup({ actors: { kid } }).createMachine({
+      id: "owner",
+      context: { ref: undefined as unknown, n: 0 },
+      entry: (_, enq) => ({
+        context: { ref: enq.spawn("kid", { id: "kid" }), n: 0 },
+      }),
+      on: {
+        INC: ({ context }) => ({ context: { ...context, n: context.n + 1 } }),
+      },
+    });
+    let stored = initialStep(machine, { isChild: false }).nextState;
+    for (let i = 0; i < 2; i++) {
+      stored = resumeStep(machine, {
+        stored,
+        event: { type: "INC" },
+        isChild: false,
+        knownChildIds: ["kid"],
+        knownPromiseIds: [],
+      }).nextState;
+    }
+    expect(stored.context).toMatchObject({ n: 2 });
+  });
 });
 
 describe("resumeStep() — child lifecycle", () => {
