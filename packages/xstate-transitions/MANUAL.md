@@ -229,8 +229,8 @@ Then register the deployment at `http://localhost:9080` in Restate's UI at
 
 ## Calling a machine
 
-The public handler surface is `create`, `send`, `snapshot`, and `waitFor`. The
-URL shape through Restate ingress is:
+The public handler surface is `create`, `send`, `snapshot`, `describe`, and
+`waitFor`. The URL shape through Restate ingress is:
 
 ```text
 /{service-name}/{object-key}/{handler-name}
@@ -249,6 +249,10 @@ curl http://localhost:8080/orders/order-123/send \
 
 # Read the current serializable snapshot.
 curl http://localhost:8080/orders/order-123/snapshot \
+  --json '{}'
+
+# Read the machine definition (XState JSON) together with the current snapshot.
+curl http://localhost:8080/orders/order-123/describe \
   --json '{}'
 
 # Wait at most 30 seconds for a durable context marker to exist.
@@ -709,6 +713,43 @@ interface ReturnedSnapshot {
 Tags are materialized as a sorted array. XState methods, live state nodes, and
 actor internals are not returned.
 
+### Describing a machine for visualization
+
+The `describe` handler returns the machine definition together with the current
+snapshot, so a visualizer can draw the machine and highlight its active
+state(s):
+
+```ts
+interface MachineDescription {
+  definition: MachineJSON; // XState's machineToJSON(machine)
+  snapshot: ReturnedSnapshot;
+}
+```
+
+The definition is XState's own JSON format (`MachineJSON`), so its exact shape
+follows the pinned XState version. A child instance describes the child machine
+it runs, not the root. The definition is built once per machine and cached, but
+every call sends it in full: a visualizer that polls can call `describe` once
+and then poll `snapshot`.
+
+The definition is a faithful state tree, but not every edge is visible:
+
+- A function transition (`on: { EV: ({ context }) => ... }`), the form
+  conditional transitions take, is a `{ "@code": "<source>", "@lang": "ts" }`
+  object without a readable `target`.
+- An invoke whose `src` is inline promise logic (`src: fromPromise(...)`) is
+  omitted together with its `onDone`/`onError` transitions. Invokes of named
+  actors (`setup({ actors })`) and of child machines are kept.
+- Actor logic and runtime schemas are omitted.
+
+Inline functions (transition functions, entry/exit actions, context factories,
+invoke inputs, `output`) appear as `@code` source text, so **`describe` exposes
+that source text to anyone who can call the object's public ingress**. Named
+`setup` implementations and promise actor bodies are not included. A definition
+without inline functions can be revived with `machineFromJSON`; one with them
+also needs an evaluator for the `@code` entries. XState's (experimental)
+`getMachineSerializationDiagnostics(machine)` lists what a machine exports.
+
 ### Creation resets an instance
 
 Calling `create(input)` initializes the root machine at that object key. Calling
@@ -726,7 +767,8 @@ Application events that were already routed by an old child are not
 generation-scoped, however, and external side effects already performed cannot
 be undone.
 
-Calling `send`, `snapshot`, or `waitFor` before `create` fails with status 404.
+Calling `send`, `snapshot`, `describe`, or `waitFor` before `create` fails
+with status 404.
 
 ### Final-state retention
 
@@ -1405,15 +1447,17 @@ High-value invariants to preserve include:
 | `Condition`            | Type     | `done` or a context-relative path beginning with `/`                        |
 | `StoredState`          | Type     | Internal serializable snapshot representation                               |
 | `ReturnedSnapshot`     | Type     | Public serializable snapshot projection                                     |
+| `MachineDescription`   | Type     | `describe` result: XState JSON definition plus `ReturnedSnapshot`           |
 
 ## Public handlers
 
-| Handler    | Request          | Result             | Notes                                                |
-| ---------- | ---------------- | ------------------ | ---------------------------------------------------- |
-| `create`   | `InputFrom<M>`   | `void`             | Creates or resets the root instance                  |
-| `send`     | `EventFrom<M>`   | `void`             | Commits one settled macrostep                        |
-| `snapshot` | `{}`             | `ReturnedSnapshot` | Requires an existing, non-disposed instance          |
-| `waitFor`  | `WaitForRequest` | `ReturnedSnapshot` | Shared long-poll for completion or context existence |
+| Handler    | Request          | Result               | Notes                                                  |
+| ---------- | ---------------- | -------------------- | ------------------------------------------------------ |
+| `create`   | `InputFrom<M>`   | `void`               | Creates or resets the root instance                    |
+| `send`     | `EventFrom<M>`   | `void`               | Commits one settled macrostep                          |
+| `snapshot` | `{}`             | `ReturnedSnapshot`   | Requires an existing, non-disposed instance            |
+| `describe` | `{}`             | `MachineDescription` | Definition + snapshot; same requirements as `snapshot` |
+| `waitFor`  | `WaitForRequest` | `ReturnedSnapshot`   | Shared long-poll for completion or context existence   |
 
 The object also contains ingress-private handlers named `deliverEvent`,
 `actorDone`, `actorError`, `executeActor`, `deliverScheduled`, `initChild`,
@@ -1443,13 +1487,13 @@ All KV access is centralized in [`src/restate/state.ts`](src/restate/state.ts).
 
 # Appendix C: Error reference
 
-| Status/code | Meaning                                                | Typical fix                                                      |
-| ----------- | ------------------------------------------------------ | ---------------------------------------------------------------- |
-| 400         | Invalid input, event, or wait condition                | Use `done` or a valid RFC 6901 path beginning with `/`           |
-| 404         | No machine at this object key                          | Call `create` before `send`, `snapshot`, or `waitFor`            |
-| 410         | Instance was disposed                                  | Use a new key or explicitly call `create` to start fresh         |
-| 412         | Wait condition became impossible                       | Handle completed/error outcome instead of retrying the condition |
-| 500         | Unknown persisted child machine ID or internal failure | Check unique stable machine IDs and deployment compatibility     |
+| Status/code | Meaning                                                                                        | Typical fix                                                       |
+| ----------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| 400         | Invalid input, event, or wait condition                                                        | Use `done` or a valid RFC 6901 path beginning with `/`            |
+| 404         | No machine at this object key                                                                  | Call `create` before `send`, `snapshot`, `describe`, or `waitFor` |
+| 410         | Instance was disposed                                                                          | Use a new key or explicitly call `create` to start fresh          |
+| 412         | Wait condition became impossible                                                               | Handle completed/error outcome instead of retrying the condition  |
+| 500         | Unknown persisted child machine ID, a machine `describe` cannot serialize, or internal failure | Check unique stable machine IDs and deployment compatibility      |
 
 Configuration errors such as a negative, infinite, or `NaN`
 `finalStateTTL` throw synchronously while creating the object definition.

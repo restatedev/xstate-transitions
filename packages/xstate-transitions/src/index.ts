@@ -19,6 +19,7 @@ export type {
   RetryPolicy,
 } from "./restate/promise";
 export type {
+  MachineDescription,
   MachineObjectOptions,
   MachineVirtualObject,
   StandardSchema,

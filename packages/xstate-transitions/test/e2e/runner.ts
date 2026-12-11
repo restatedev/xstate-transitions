@@ -16,7 +16,11 @@ import {
 } from "@restatedev/restate-sdk-testcontainers";
 import type { AnyStateMachine } from "xstate";
 import { type AnyEventObject } from "xstate";
-import type { Condition, MachineVirtualObject } from "../../src";
+import type {
+  Condition,
+  MachineDescription,
+  MachineVirtualObject,
+} from "../../src";
 import { createMachineObject, type MachineObjectOptions } from "../../src";
 
 export type RunMachineOptions<M extends AnyStateMachine = AnyStateMachine> = {
@@ -40,6 +44,8 @@ export type RunningMachine<SnapshotType> = {
    * child instance (keyed `<parentKey>::<childId>`).
    */
   snapshotOf(key: string): Promise<unknown>;
+  /** The `describe` result of this object, or of another key of the service. */
+  describe(key?: string): Promise<MachineDescription>;
   waitFor(condition: Condition, timeout?: number): Promise<SnapshotType>;
   [Symbol.dispose](): void;
 };
@@ -74,6 +80,7 @@ export async function createRestateTestActor<
       create: (input: object) => Promise<void>;
       send: (event: AnyEventObject) => Promise<void>;
       snapshot: () => Promise<unknown>;
+      describe: () => Promise<MachineDescription>;
       waitFor: (req: {
         condition: Condition;
         timeout?: number;
@@ -99,6 +106,16 @@ export async function createRestateTestActor<
             key,
           )
           .snapshot();
+      },
+
+      describe: async (key?: string) => {
+        if (key === undefined) return await client.describe();
+        return await rs
+          .objectClient<MachineVirtualObject<AnyStateMachine>>(
+            { name: "default" },
+            key,
+          )
+          .describe();
       },
 
       waitFor: async (condition: Condition, timeout?: number) => {
